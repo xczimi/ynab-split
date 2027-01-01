@@ -20,16 +20,17 @@ export function initializeYnabApi(token) {
 }
 
 /**
- * Get all budgets from YNAB API
+ * Get all budgets from YNAB API.
+ * YNAB SDK 4+ calls budgets "plans"; the app keeps the "budget" name.
  * @param {Object} api - YNAB API instance
  * @returns {Promise<Array>} - Promise resolving to array of budgets
  */
 export async function getBudgets(api) {
   try {
     console.log('Getting budgets from YNAB API');
-    const response = await api.budgets.getBudgets();
-    console.log('Budgets received:', response.data.budgets.length);
-    return response.data.budgets;
+    const response = await api.plans.getPlans();
+    console.log('Budgets received:', response.data.plans.length);
+    return response.data.plans;
   } catch (error) {
     console.error('Error fetching budgets:', error);
     throw error;

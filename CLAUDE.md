@@ -19,11 +19,12 @@ npm test -- src/utils/designations/settlement.test.js   # One file
 npm test -- -t "markSettled"                            # Tests matching a name
 ```
 
-- Node is managed by `mise` (`mise exec -- npm test` if node isn't on PATH). CI pins Node 20.
+- Node 26 is pinned in `mise.toml` and `.nvmrc`; CI reads `.nvmrc`. Keep the two in step. Use `mise exec -- npm test` if the `node` on PATH isn't mise's. The dev server, webpack CLI and YNAB SDK need Node 22.18 or later.
 - The project is ESM (`"type": "module"`); Jest runs untransformed via `--experimental-vm-modules`, so test files need explicit `.js` extensions on relative imports.
 - There is no linter or formatter configured.
 - Test runs print `console.warn` stack traces about `localStorage` being unavailable. That is expected: suites that don't mock `localStorage` fall through the loaders' `try/catch` to defaults.
-- Pushes to `main` run tests, build, and deploy `public/` + `dist/` to GitHub Pages (`.github/workflows/gh-deploy.yaml`).
+- Pull requests run tests (with coverage thresholds) and the build (`.github/workflows/ci.yaml`). Pushes to `main` run tests, build, and deploy `public/` + `dist/` to GitHub Pages (`.github/workflows/gh-deploy.yaml`).
+- The site is served from `/ynab-split/` on GitHub Pages, not the domain root. Bootstrap and Font Awesome are bundled from npm (`src/main.js`), and webpack's `publicPath: "auto"` is what makes the icon fonts resolve under that sub-path — don't hardcode an absolute path or add CDN copies back to `public/index.html`.
 
 ## Architecture
 
@@ -85,7 +86,7 @@ Coverage is collected only from `src/utils/designations/**` and the two legacy w
 
 ## Things that look live but aren't
 
-- `README.md`, `bin/start.js` and the logged-out landing copy in `App.vue` are inherited from the upstream YNAB API Starter Kit and don't describe this app.
+- `README.md` and the logged-out landing copy in `App.vue` are inherited from the upstream YNAB API Starter Kit and don't describe this app.
 - `HouseholdSummary.vue` is not mounted anywhere; `Transactions.vue` is imported in `App.vue` but never rendered.
 - `docs/product.md` (product overview and requirements) predates ownership and Funded Groups in places — it still describes settlement as a halved running total and lists a Household Summary on the Joint Spending tab. Trust the code and `docs/funded-groups.md` where they disagree.
 - `.scratch/` holds throwaway analysis scripts, not app code.

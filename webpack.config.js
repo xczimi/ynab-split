@@ -10,11 +10,15 @@ export default {
   entry: "./src/main.js",
   output: {
     filename: "build.js",
-    publicPath: "/dist/",
+    // Resolve asset URLs (icon fonts) relative to wherever build.js was loaded from,
+    // so they work both at the dev-server root and under /ynab-split/ on GitHub Pages.
+    publicPath: "auto",
     path: path.resolve(__dirname, "./dist"),
   },
   devServer: {
     static: path.resolve(__dirname, "./public"),
+    // index.html loads dist/build.js, so serve the bundle from /dist/ in development too.
+    devMiddleware: { publicPath: "/dist/" },
   },
   module: {
     rules: [
