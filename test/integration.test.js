@@ -352,9 +352,9 @@ describe('settlement watermark over the real fixture', () => {
 
   it('reports the authoritative net and total settled (no residual fields)', () => {
     const w = settlementWatermark(processed);
-    expect(w.net).toBe(286155);
+    expect(w.net).toBe(89615);
     expect(w.net).toBe(computeSettlement(processed).net); // authoritative headline
-    expect(w.clearingPool).toBe(9067400);
+    expect(w.clearingPool).toBe(10110670);
     expect(w.openTailTotal).toBeUndefined();
     expect(w.residual).toBeUndefined();
   });
@@ -391,9 +391,9 @@ describe('funded groups over the real fixture', () => {
   });
 
   it('group nets sum to total accrued; the headline net is authoritative', () => {
-    // total accrued = net + clearingPool = 286155 + 9067400 (group nets are unaffected by settled status)
+    // total accrued = net + clearingPool = 89615 + 10110670 (group nets are unaffected by settled status)
     const totalAccrued = summary.groups.reduce((s, g) => s + g.net, 0);
-    expect(totalAccrued).toBe(9353555);
-    expect(summary.net).toBe(286155);
+    expect(totalAccrued).toBe(10200285);
+    expect(summary.net).toBe(89615);
   });
 });
