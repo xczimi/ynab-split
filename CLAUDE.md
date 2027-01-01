@@ -4,136 +4,88 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-YNAB Split is a Vue 3 web application that integrates with the YNAB (You Need A Budget) API to compare and analyze transactions across two budgets. It features smart auto-categorization, trip identification, transfer detection, and household expense tracking.
+YNAB Split is a browser-only Vue 3 app (no backend) that loads Orange-flagged transactions from two YNAB budgets — one per partner — and works out who owes whom. It auto-designates transactions (transfers, household, trips), assigns each an owner, and presents a settlement balance grouped into trips and calendar quarters.
 
-## Build & Development Commands
+## Commands
 
 ```bash
-npm start          # Dev server on localhost:8080 with hot reload
-npm run build      # Production build to dist/build.js
-npm test           # Run Jest tests (56 tests across 2 suites)
-npm run test:watch # Run tests in watch mode
-npm run check      # Run tests + build (single verification command)
-npm test -- --coverage  # Run tests with coverage report
+npm start                  # Dev server on localhost:8080 (sets VUE_APP_REDIRECT_URI for local OAuth)
+npm run build              # Production bundle to dist/build.js
+npm test                   # All Jest suites
+npm run check              # Tests + build — the single pre-push verification
+npm test -- --coverage     # Coverage report (thresholds enforced)
+
+npm test -- src/utils/designations/settlement.test.js   # One file
+npm test -- -t "markSettled"                            # Tests matching a name
 ```
 
-The project is ESM (`"type": "module"` in package.json). Tests require `--experimental-vm-modules`.
-
-Deployment is automatic via GitHub Actions on pushes to `main` branch (tests run before deploy).
+- Node is managed by `mise` (`mise exec -- npm test` if node isn't on PATH). CI pins Node 20.
+- The project is ESM (`"type": "module"`); Jest runs untransformed via `--experimental-vm-modules`, so test files need explicit `.js` extensions on relative imports.
+- There is no linter or formatter configured.
+- Test runs print `console.warn` stack traces about `localStorage` being unavailable. That is expected: suites that don't mock `localStorage` fall through the loaders' `try/catch` to defaults.
+- Pushes to `main` run tests, build, and deploy `public/` + `dist/` to GitHub Pages (`.github/workflows/gh-deploy.yaml`).
 
 ## Architecture
 
-### Tech Stack
-- Vue.js 3.4 (Options API style)
-- Webpack 5 with Dev Server
-- Bootstrap 5.3 + Font Awesome 6.5
-- Chart.js 4.5 with annotation plugin (BalanceTimeline)
-- Ramda (functional utilities), Luxon (timezone handling)
-- YNAB SDK 2.6 for API integration
-- Jest 30 for testing
-
-### Core Structure
-
-**App.vue** — Central component with all state management:
-- Budget IDs and transactions for left/right budgets
-- Loading gates (`leftBudgetLoading`, `rightBudgetLoading`) to prevent premature processing
-- Tab navigation: **Trip Analysis** (default, works with 1 budget) and **Joint Spending** (requires both budgets)
-- Computed properties for transaction filtering and designation pipeline
-
-**Designation System** (`src/utils/designations/`) — Modular rule-based processing:
-```
-designations/
-  config.js              — defaultConfig, mergeConfig, localStorage persistence
-  processor.js           — Pipeline orchestrator: addHashtagsToTransactions, processTransactions
-  dateUtils.js           — Luxon timezone-aware date helpers
-  index.js               — Barrel exports (primary import target)
-  extractors/
-    hashtags.js          — extractAllHashtags, filterRelevantHashtags, addHashtag
-    tripGrouper.js       — groupByConsecutiveDates, getDateRange
-  rules/
-    transferRule.js      — detect(), findMatches(), isTransferTransaction()
-    householdRule.js     — detect(), isBillTransaction(), shouldAutoTag()
-    tripRule.js          — processTrips(), getTripSummaries(), generateTripName()
-    categoryRule.js      — detectCustomCategory() for user-defined rules
-```
-
-**Legacy Wrappers** (thin re-export layers for backward compatibility):
-- `src/utils/designator.js` — delegates to `designations/`
-- `src/utils/trips.js` — delegates to `designations/`
-
-**Other Utilities** (`src/utils/`):
-- `transactions.js` — YNAB API wrapper, OAuth token management, getCategories(), currency formatting, sorting
-- `debug.js` — Console debug utilities (exposed on `window.ynabDebug`)
-
-**Components** (`src/components/`):
-- `Budget.vue` — Budget selector with balance display and color picker
-- `CombinedTransactions.vue` — Main transaction list with designation filters
-- `TripSummary.vue` — Expandable trip table with category breakdowns (Trip Analysis tab)
-- `TransferSummary.vue` — Transfer pairs display (Joint Spending tab)
-- `HouseholdSummary.vue` — Monthly household expense breakdown (Joint Spending tab)
-- `BalanceTimeline.vue` — Chart.js timeline chart (Joint Spending tab)
-- `HouseholdCategorySettings.vue` — Category picker for household designation (Joint Spending tab)
-- `Nav.vue`, `Footer.vue` — Chrome
-
-### Data Flow Pattern
+### Data flow
 
 ```
-Raw YNAB Transactions (Orange flagged)
-→ Merge & Sort (sortingUtils.sortNewestFirst)
-→ Loading Gate Check (both budgets loaded)
-→ processor.addHashtagsToTransactions():
-    → householdRule: pattern match + user-selected category IDs → #household
-    → transferRule: matching amounts across budgets within 3 days → #transfer
-    → categoryRule: user-defined custom rules from localStorage
-    → Enrich with hashtag arrays and boolean flags
-→ processor.processTransactionsWithTrips():
-    → Filter eligible (exclude household, transfers)
-    → tripGrouper.groupByConsecutiveDates()
-    → tripRule.getTripNameForGroup() (manual hashtag or auto-generated)
-→ Filter by Type → Display in Tab Components
+Budget.vue (×2) fetches via utils/transactions.js  → only Orange-flagged, since App.sinceDate
+  → emits transactions-loaded → App.vue tags each with source: 'left' | 'right'
+  → App.transactionsWithDesignations (computed)  ← the single pipeline output
+      addHashtagsToTransactions:  household → transfer → custom rules → enrich (flags + ownerSide)
+      processTransactionsWithTrips: drop household/transfers → group by date gaps → name trips
+  → passed as a prop to every display component
 ```
 
-### Key Conventions
+All state lives in `App.vue` (Options API). Components are display-only and derive what they need from the `transactionsWithDesignations` prop; there is no store.
 
-- All dates use **America/Vancouver timezone** via Luxon
-- Transaction amounts in **milliunits** (1000 = $1.00), negative = expense
-- State in App.vue, utility functions in designations/, components for display
-- Budget colors stored in localStorage, OAuth tokens in sessionStorage
-- Custom designation rules stored in localStorage under `custom_designations`
-- Household category IDs stored in localStorage under `household_category_ids`
+**Loading gate.** `transactionsWithDesignations` runs the pipeline only when *both* budgets are selected and neither is loading; otherwise it returns transactions with empty designations. Transfer detection needs both sides, so partial processing would produce wrong tags. Consequence: the Trip Analysis tab is *visible* with one budget, but trips only appear once both are loaded.
 
-### Detection Thresholds
+**Auto-tags go through the memo.** Rules append `#household` / `#transfer` / custom hashtags to the in-memory `memo`, then `enrichWithHashtagInfo` re-parses the memo into `hashtags`, `hasTransferTag`, `hasHouseholdTag`, `hasTripTag`. A hashtag the user typed in YNAB and one a rule added are therefore indistinguishable downstream (except via the `autoTaggedAs*` flags). Nothing is written back to YNAB, and manual edits in the UI are in-memory only.
 
-- **Transfer detection:** Matching absolute amounts within **3 days** across different budgets
-- **Trip grouping:** Consecutive transactions within **2-day gaps**, requires **2+ unique dates**
-- **Household detection:** Category/group matching patterns: `bill`, `utilities`, `rent`, `insurance`, `strata`, `hydro`, `internet`, `phone`, `home`, `housing` — plus user-selected category IDs via HouseholdCategorySettings
+### Designation system (`src/utils/designations/`)
 
-### Designation System
+Pure functions, apart from the `localStorage` loaders in `config.js`. `index.js` is the barrel and the import target for new code. `src/utils/designator.js` and `src/utils/trips.js` are thin legacy re-export wrappers that `App.vue` still imports through — don't add logic there.
 
-Transactions are categorized via hashtags in the memo field:
-- `#transfer` — Auto-tagged when matching amounts found across budgets
-- `#household` — Auto-tagged for matching categories, or manual
-- `#trip` / `#tripName` — Manual (e.g., `#tripHawaii`) or auto-generated (`trip2024Jan15`)
-- Custom hashtags — User-defined rules via `categoryRule.js`
+- `processor.js` — orchestrates the pipeline order above.
+- `rules/transferRule.js` — a transfer is a pair with equal absolute amount, **opposite signs**, different budgets, within 3 days. The opposite-sign requirement keeps a shared expense from being mistaken for its own reimbursement.
+- `rules/householdRule.js` — user-selected category IDs first, then name patterns on category / category group (`defaultConfig.household`).
+- `rules/ownerRule.js` — sets `ownerSide` (`'left' | 'right' | 'shared'`). Precedence: `#shared` > `#<person-slug>` > category→owner map > shared. Transfers skip this rule and are always `shared`.
+- `rules/tripRule.js` + `extractors/tripGrouper.js` — consecutive transactions within a 2-day gap spanning 2+ unique dates form a trip; named from a manual `#trip…` hashtag or auto-generated (`trip2024Jan15`).
+- `rules/categoryRule.js` — user-defined rules from `localStorage`.
 
-### Configuration
+**Reactive config.** `App.vue` passes `householdCategoryIds` and `ownership` into `addHashtagsToTransactions` from its own reactive state so the computed re-evaluates when settings change. The rules fall back to reading `localStorage` only when these aren't passed. Keep threading new settings through `userConfig` the same way — a `localStorage` read inside a rule is invisible to Vue.
 
-- OAuth credentials in `src/config.json`. Supports `VUE_APP_REDIRECT_URI` env var for dev/prod.
-- `mise.toml` — Node.js version management (`node = "latest"`)
-- `jest.config.json` — Test configuration with coverage thresholds
+### Settlement and Funded Groups
+
+`settlement.js` and `groups.js` are the money logic. `docs/funded-groups.md` is the design note; §9 is the authoritative settlement model.
+
+- **Sign convention:** a positive balance means the **right** person owes the **left** person. Everything (`contribution`, `net`, `runningBalance`) uses it.
+- `transactionContribution(t)` = payer sign × `-amount` × the non-payer's share (0.5 shared, 0 if the payer owns it, 1 if the other person owns it).
+- `computeSettlement` → `{ net, direction, series }`. `net` is the single source of truth for the headline; `App.vue`, `Budget.vue`, `BalanceTimeline.vue` and `FundedGroups.vue` all derive from it.
+- **Clearings** are transfer-tagged transactions (settle-ups). They move the balance but belong to no group.
+- `markSettled` walks the whole ledger oldest→newest and marks everything up to the *last* point where the running balance reached or crossed zero as settled. Strict by design: debt that was only partly paid down stays open.
+- `buildGroups` partitions non-clearing transactions into `trip:<name>` or `quarter:<YYYY-Qn>` groups with status `settled | partial | open`. Each group's `runningBalance` is the full-timeline balance (clearings included) as of its last date, so the final group's `runningBalance` equals `net` by construction. Tests assert this reconciliation against the fixture — preserve it when changing either file.
+
+### Conventions
+
+- Amounts are YNAB **milliunits** (1000 = $1.00); negative = outflow.
+- Dates are ISO strings in **America/Vancouver** via Luxon, and are compared lexicographically when sorting.
+- Never mutate transactions; every pipeline stage returns new objects (`{ ...t, … }`).
+- Browser storage — `sessionStorage`: `ynab_access_token`. `localStorage`: `ynab_left_budget_id`, `ynab_right_budget_id`, `budget_color_left`, `budget_color_right`, `custom_designations`, `household_category_ids`, `person_names`, `category_owners`.
+- OAuth client ID and production redirect URI are in `src/config.json`; `VUE_APP_REDIRECT_URI` overrides the redirect at build time (webpack `DefinePlugin`).
+- `window.ynabDebug` (`src/utils/debug.js`) exposes the processed transactions in the browser console — `ynabDebug.help()` lists commands. Prefer it over heavier tooling for inspecting live data.
 
 ## Testing
 
-```
-src/utils/designator.test.js         — 31 unit tests (hashtags, transfers, trips, settings)
-test/integration.test.js             — 25 integration tests (full pipeline with real data)
-test/fixtures/sample-transactions.json — 161 real YNAB transactions from two budgets
-```
+Unit tests sit next to their module (`*.test.js`); `test/integration.test.js` runs the full pipeline over `test/fixtures/sample-transactions.json` (161 transactions from two budgets — derived from real data, with IDs, payees, accounts, memo text and amounts obfuscated; dates, categories and hashtags are real) and acts as the oracle for transfer, trip, ownership and settlement behaviour.
 
-Integration tests exercise the full designation pipeline against real transaction data: hashtag extraction, transfer detection, household detection, trip grouping, and trip summaries.
+Coverage is collected only from `src/utils/designations/**` and the two legacy wrappers (thresholds: 80% statements/functions/lines, 65% branches). Vue components and `transactions.js` have no tests, so logic that needs testing belongs in `designations/`, not in a component.
 
-Coverage targets: 80% statements/functions/lines, 65% branches. Run `npm test -- --coverage` to check.
+## Things that look live but aren't
 
-## Documentation
-
-See `docs/product.md` for the product overview and requirements — target user, goals, non-goals, current capabilities (transfers, trips, household expenses, settlement, the designation system), known limitations, and open questions.
+- `README.md`, `bin/start.js` and the logged-out landing copy in `App.vue` are inherited from the upstream YNAB API Starter Kit and don't describe this app.
+- `HouseholdSummary.vue` is not mounted anywhere; `Transactions.vue` is imported in `App.vue` but never rendered.
+- `docs/product.md` (product overview and requirements) predates ownership and Funded Groups in places — it still describes settlement as a halved running total and lists a Household Summary on the Joint Spending tab. Trust the code and `docs/funded-groups.md` where they disagree.
+- `.scratch/` holds throwaway analysis scripts, not app code.
